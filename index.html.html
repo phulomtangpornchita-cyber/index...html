@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AR เอียงตัวจำแนกสิ่งมีชีวิต - ป.5 วิทยาศาสตร์</title>
+    <!-- Tailwind CSS for modern responsive styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- MediaPipe Vision Tasks CDN for Pose Detection -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Prompt:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Prompt', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        .clay-card {
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 2rem;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.25), 0 8px 10px -6px rgba(0, 0, 0, 0.2);
+            border: 4px solid rgba(255, 255, 255, 0.9);
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-800 h-screen w-screen overflow-hidden flex flex-col items-center justify-center">
+
+    <!-- Main Container (Responsive Fullscreen) -->
+    <div id="game-container" class="relative w-full h-full max-w-5xl max-h-[900px] bg-slate-950 overflow-hidden shadow-2xl flex flex-col">
+        
+        <!-- Camera Video Feed (Mirrored) -->
+        <video id="webcam" class="absolute inset-0 w-full h-full object-cover -scale-x-100 opacity-50" autoplay playsinline></video>
+        
+        <!-- Canvas for Skeleton & UI Overlay -->
+        <canvas id="output-canvas" class="absolute inset-0 w-full h-full pointer-events-none -scale-x-100"></canvas>
+
+        <!-- Top Header: Score, Hearts, Combo -->
+        <div class="relative z-10 flex justify-between items-center p-4 md:p-6 bg-gradient-to-b from-black/70 to-transparent">
+            <!-- Score -->
+            <div class="flex items-center gap-2 bg-amber-400 text-slate-900 px-4 py-2 rounded-full font-bold text-lg md:text-xl shadow-lg border-2 border-white">
+                ⭐ คะแนน: <span id="score-val">0</span>
+            </div>
+            
+            <!-- Combo Counter -->
+            <div id="combo-badge" class="hidden bg-rose-500 text-white px-3 py-1 rounded-full font-bold text-sm md:text-base animate-bounce border-2 border-white">
+                🔥 คอมโบ x<span id="combo-val">1</span>
+            </div>
+
+            <!-- Hearts (Lives) -->
+            <div id="hearts-container" class="flex gap-1 text-2xl md:text-3xl bg-black/40 px-4 py-1.5 rounded-full border border-white/20">
+                ❤️ ❤️ ❤️
+            </div>
+        </div>
+
+        <!-- Central Play Area: Split Zones (Left: Plant, Right: Animal - ป.5 Science Curriculum) -->
+        <div class="relative z-10 flex-1 grid grid-cols-2 pointer-events-none">
+            <!-- Left Zone: Plant Group (Green) -->
+            <div id="zone-left" class="flex flex-col items-center justify-center p-6 border-r-4 border-emerald-400/50 bg-emerald-600/10 transition-all duration-300">
+                <div class="bg-emerald-600/90 backdrop-blur-md text-white px-6 py-3 rounded-2xl text-xl md:text-2xl font-bold shadow-xl border-2 border-emerald-300 flex items-center gap-2">
+                    🌿 <span id="label-left">กลุ่มพืช</span>
+                </div>
+            </div>
+
+            <!-- Right Zone: Animal Group (Purple/Blue) -->
+            <div id="zone-right" class="flex flex-col items-center justify-center p-6 bg-indigo-600/10 transition-all duration-300">
+                <div class="bg-indigo-600/90 backdrop-blur-md text-white px-6 py-3 rounded-2xl text-xl md:text-2xl font-bold shadow-xl border-2 border-indigo-300 flex items-center gap-2">
+                    🐅 <span id="label-right">กลุ่มสัตว์</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Floating Item Card (Center) -->
+        <div class="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
+            <div id="item-card" class="clay-card px-8 py-6 flex flex-col items-center justify-center transform scale-0 transition-transform duration-300 min-w-[240px] md:min-w-[320px]">
+                <div id="item-emoji" class="text-6xl md:text-8xl mb-2 drop-shadow-md">🌻</div>
+                <div id="item-name" class="text-2xl md:text-3xl font-bold text-slate-800 mb-1">ทานตะวัน</div>
+                <div id="item-desc" class="text-xs md:text-sm font-medium text-slate-500 mb-2">สร้างอาหารเองได้ มีราก/ลำต้น/ใบ</div>
+                <div id="item-status" class="text-sm md:text-base font-semibold text-amber-600 bg-amber-100 px-3 py-1 rounded-full">
+                    ⏳ เตรียมตัวคิดวิเคราะห์...
+                </div>
+                <!-- Dwell Progress Bar -->
+                <div class="w-full bg-slate-200 h-3 rounded-full mt-3 overflow-hidden border border-slate-300">
+                    <div id="dwell-progress" class="bg-emerald-500 h-full w-0 transition-all duration-100"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom Feedback & Center Indicator -->
+        <div class="relative z-10 p-4 md:p-6 flex flex-col items-center justify-center bg-gradient-to-t from-black/80 to-transparent">
+            <!-- Center Position Guide -->
+            <div id="guide-box" class="bg-white/95 text-slate-900 px-6 py-2 rounded-full font-bold text-sm md:text-base shadow-lg border-2 border-slate-300 flex items-center gap-2">
+                👤 <span id="guide-text">ยืนตรงกลางจอเพื่อเริ่มข้อถัดไป</span>
+            </div>
+        </div>
+
+        <!-- Start / Game Over Overlay Modal -->
+        <div id="modal-overlay" class="absolute inset-0 z-50 bg-slate-950/90 flex flex-col items-center justify-center p-6 text-center">
+            <div class="clay-card p-8 md:p-12 max-w-lg w-full flex flex-col items-center shadow-2xl">
+                <div class="text-5xl md:text-6xl mb-4">🌿🔬🐅</div>
+                <h1 class="text-2xl md:text-4xl font-bold text-slate-900 mb-3">AR เอียงตัวจำแนกสิ่งมีชีวิต</h1>
+                <p class="text-slate-600 text-sm md:text-base mb-6 leading-relaxed">
+                    วิชาวิทยาศาสตร์ ชั้น ป.5<br>
+                    เอียงตัวไป<b>ซ้าย (🌿 กลุ่มพืช)</b> หรือ <b>ขวา (🐅 กลุ่มสัตว์)</b> ให้ถูกต้องตามลักษณะและหน้าที่ของสิ่งมีชีวิต ค้างตัวไว้เพื่อยืนยันคำตอบ!
+                </p>
+                <button id="start-btn" class="w-full bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white font-bold py-4 px-8 rounded-2xl text-xl shadow-lg transition-all duration-200 border-b-4 border-emerald-700">
+                    🚀 เริ่มเล่นเกม ป.5
+                </button>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Game Logic JavaScript -->
+    <script>
+        // Grade 5 Science Dataset (Plant vs Animal / Characteristics)
+        const items = [
+            { emoji: "🌻", name: "ทานตะวัน", desc: "สร้างอาหารเองได้ด้วยแสง", type: "left", labelLeft: "กลุ่มพืช", labelRight: "กลุ่มสัตว์" },
+            { emoji: "🦅", name: "เหยี่ยว", desc: "กินสิ่งมีชีวิตอื่นเป็นอาหาร", type: "right", labelLeft: "กลุ่มพืช", labelRight: "กลุ่มสัตว์" },
+            { emoji: "🍄", name: "เห็ดโคน", desc: "ย่อยสลายซากพืชซากสัตว์", type: "left", labelLeft: "กลุ่มที่ไม่ใช่พืชและสัตว์ (จุลินทรีย์/รา)", labelRight: "กลุ่มสัตว์" }, // Let's simplify to Plant/Animal or group category
+            { emoji: " fern ", name: "เฟิร์น", desc: "พืชไม่มีดอก สร้างสปอร์", type: "left", labelLeft: "กลุ่มพืช", labelRight: "กลุ่มสัตว์" },
+            { emoji: "🐬", name: "โลมา", desc: "สัตว์เลี้ยงลูกด้วยนมในน้ำ", type: "right", labelLeft: "กลุ่มพืช", labelRight: "กลุ่มสัตว์" },
+            { emoji: "🌵", name: "กระบองเพชร", desc: "พืชมีดอก ใบเปลี่ยนเป็นหนาม", type: "left", labelLeft: "กลุ่มพืช", labelRight: "กลุ่มสัตว์" },
+            { emoji: "🐸", name: "กบ", desc: "สัตว์สะเทินน้ำสะเทินบก", type: "right", labelLeft: "กลุ่มพืช", labelRight: "กลุ่มสัตว์" },
+            { emoji: "🦠", name: "แบคทีเรีย", desc: "สิ่งมีชีวิตขนาดเล็กเซลล์เดียว", type: "left", labelLeft: "กลุ่มจุลินทรีย์", labelRight: "กลุ่มสัตว์" }
+        ];
+
+        // Refined dataset tailored precisely for Grade 5 (Plant vs Animal classification & characteristics)
+        const grade5Items = [
+            { emoji: "🌻", name: "ต้นทานตะวัน", desc: "พืชมีดอก สร้างอาหารเองได้", type: "left", lText: "🌿 กลุ่มพืช", rText: "🐅 กลุ่มสัตว์" },
+            { emoji: "🦅", name: "เหยี่ยว", desc: "สัตว์มีกระดูกสันหลัง เคลื่อนที่ได้", type: "right", lText: "🌿 กลุ่มพืช", rText: "🐅 กลุ่มสัตว์" },
+            { emoji: "🌿", name: "เฟิร์น", desc: "พืชไม่มีดอก สืบพันธุ์ด้วยสปอร์", type: "left", lText: "🌿 กลุ่มพืช", rText: "🐅 กลุ่มสัตว์" },
+            { emoji: "🦈", name: "ฉลาม", desc: "สัตว์มีกระดูกสันหลังโครงสร้างกระดูกอ่อน", type: "right", lText: "🌿 กลุ่มพืช", rText: "🐅 กลุ่มสัตว์" },
+            { emoji: "🌵", name: "กระบองเพชร", desc: "พืชดอก ทะเลทราย ใบเป็นหนาม", type: "left", lText: "🌿 กลุ่มพืช", rText: "🐅 กลุ่มสัตว์" },
+            { emoji: "🦋", name: "ผีเสื้อ", desc: "สัตว์ไม่มีกระดูกสันหลัง มี 3 ส่วน", type: "right", lText: "🌿 กลุ่มพืช", rText: "🐅 กลุ่มสัตว์" },
+            { emoji: "🍄", name: "เห็ดรา", desc: "กลุ่มที่ไม่ใช่พืชและสัตว์ (สร้างอาหารเองไม่ได้)", type: "left", lText: "🍄 กลุ่มเห็ดรา", rText: "🐅 กลุ่มสัตว์/พืช" },
+            { emoji: "🐸", name: "กบ", desc: "สัตว์สะเทินน้ำสะเทินบก หายใจทางผิวหนัง", type: "right", lText: "🍄 กลุ่มเห็ดรา", rText: "🐅 กลุ่มสัตว์/พืช" }
+        ];
+
+        let gameActive = false;
+        let score = 0;
+        let lives = 3;
+        let combo = 0;
+        let currentIndex = 0;
+        let gameState = "WAIT_CENTER"; 
+        let dwellTime = 0;
+        const requiredDwellTime = 30; // ~1 second at 30fps
+
+        // DOM Elements
+        const videoElement = document.getElementById('webcam');
+        const canvasElement = document.getElementById('output-canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const scoreVal = document.getElementById('score-val');
+        const comboVal = document.getElementById('combo-val');
+        const comboBadge = document.getElementById('combo-badge');
+        const heartsContainer = document.getElementById('hearts-container');
+        const itemCard = document.getElementById('item-card');
+        const itemEmoji = document.getElementById('item-emoji');
+        const itemName = document.getElementById('item-name');
+        const itemDesc = document.getElementById('item-desc');
+        const itemStatus = document.getElementById('item-status');
+        const dwellProgress = document.getElementById('dwell-progress');
+        const guideText = document.getElementById('guide-text');
+        const modalOverlay = document.getElementById('modal-overlay');
+        const startBtn = document.getElementById('start-btn');
+        const zoneLeft = document.getElementById('zone-left');
+        const zoneRight = document.getElementById('zone-right');
+        const labelLeft = document.getElementById('label-left');
+        const labelRight = document.getElementById('label-right');
+
+        let currentItem = null;
+        let userPositionX = 0.5;
+
+        // Initialize MediaPipe Pose
+        const pose = new Pose({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+        });
+
+        pose.setOptions({
+            modelComplexity: 1,
+            smoothLandmarks: true,
+            enableSegmentation: false,
+            smoothSegmentation: false,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+
+        pose.onResults(onPoseResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                canvasElement.width = videoElement.videoWidth || 640;
+                canvasElement.height = videoElement.videoHeight || 480;
+                await pose.send({ image: videoElement });
+            },
+            width: 1280,
+            height: 720
+        });
+
+        startBtn.addEventListener('click', () => {
+            modalOverlay.classList.add('hidden');
+            startGame();
+        });
+
+        function startGame() {
+            gameActive = true;
+            score = 0;
+            lives = 3;
+            combo = 0;
+            currentIndex = 0;
+            updateUI();
+            camera.start().catch(err => {
+                console.error("Camera error:", err);
+                alert("ไม่สามารถเปิดกล้องได้ กรุณาอนุญาตการใช้งานกล้องเว็บแคม");
+            });
+            nextItem();
+        }
+
+        function updateUI() {
+            scoreVal.textContent = score;
+            if (combo > 1) {
+                comboBadge.classList.remove('hidden');
+                comboVal.textContent = combo;
+            } else {
+                comboBadge.classList.add('hidden');
+            }
+            heartsContainer.textContent = "❤️ ".repeat(lives).trim() || "❌";
+        }
+
+        function nextItem() {
+            if (currentIndex >= grade5Items.length) {
+                endGame(true);
+                return;
+            }
+            currentItem = grade5Items[currentIndex];
+            itemEmoji.textContent = currentItem.emoji;
+            itemName.textContent = currentItem.name;
+            itemDesc.textContent = currentItem.desc;
+            
+            // Update zone labels if changed in item
+            labelLeft.textContent = currentItem.lText.replace(/[^ก-ฮะ-์เแโใไ0-9a-zA-Z\s]/g, '').trim();
+            labelRight.textContent = currentItem.rText.replace(/[^ก-ฮะ-์เแโใไ0-9a-zA-Z\s]/g, '').trim();
+
+            // Phase 1: Thinking / Reading period (1.8 seconds for Grade 5 reading complexity)
+            gameState = "THINKING";
+            itemStatus.textContent = "⏳ อ่านลักษณะและวิเคราะห์...";
+            itemStatus.className = "text-sm md:text-base font-semibold text-amber-600 bg-amber-100 px-3 py-1 rounded-full";
+            itemCard.classList.remove('scale-0');
+            dwellProgress.style.width = "0%";
+            guideText.textContent = "ยืนตรงกลางจอเตรียมตัวเอียงตัว";
+
+            setTimeout(() => {
+                if (!gameActive) return;
+                gameState = "WAIT_CENTER"; 
+                itemStatus.textContent = "↔️ เอียงตัวไปซ้ายหรือขวาเพื่อจัดกลุ่ม!";
+                itemStatus.className = "text-sm md:text-base font-semibold text-indigo-600 bg-indigo-100 px-3 py-1 rounded-full";
+            }, 1800);
+        }
+
+        function onPoseResults(results) {
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.poseLandmarks) {
+                const landmarks = results.poseLandmarks;
+                const nose = landmarks[0];
+
+                if (nose && nose.visibility > 0.6) {
+                    userPositionX = nose.x; 
+
+                    const cx = nose.x * canvasElement.width;
+                    const cy = nose.y * canvasElement.height;
+                    
+                    canvasCtx.beginPath();
+                    canvasCtx.arc(cx, cy, 25, 0, 2 * Math.PI);
+                    canvasCtx.fillStyle = 'rgba(99, 102, 241, 0.75)';
+                    canvasCtx.fill();
+                    canvasCtx.lineWidth = 4;
+                    canvasCtx.strokeStyle = '#ffffff';
+                    canvasCtx.stroke();
+
+                    processGameLogic(userPositionX);
+                }
+            }
+            canvasCtx.restore();
+        }
+
+        function processGameLogic(posX) {
+            if (!gameActive || gameState === "THINKING" || gameState === "RESULT") return;
+
+            const isLeft = posX < 0.40;
+            const isRight = posX > 0.60;
+            const isCenter = posX >= 0.40 && posX <= 0.60;
+
+            if (gameState === "WAIT_CENTER") {
+                if (isCenter) {
+                    guideText.textContent = "👍 เยี่ยม! พร้อมเลือกกลุ่มแล้ว";
+                    zoneLeft.classList.remove('bg-emerald-600/30');
+                    zoneRight.classList.remove('bg-indigo-600/30');
+                    gameState = "DWELLING";
+                    dwellTime = 0;
+                } else {
+                    guideText.textContent = "📍 กรุณายืนกลับมาตรงกลางจอ";
+                }
+            } else if (gameState === "DWELLING") {
+                if (isCenter) {
+                    dwellTime = 0;
+                    dwellProgress.style.width = "0%";
+                    guideText.textContent = "↔️ เอียงซ้ายหรือขวาเพื่อเลือกกลุ่ม";
+                } else {
+                    let chosenSide = isLeft ? "left" : "right";
+                    
+                    if (isLeft) {
+                        zoneLeft.classList.add('bg-emerald-600/40');
+                        zoneRight.classList.remove('bg-indigo-600/40');
+                    } else {
+                        zoneRight.classList.add('bg-indigo-600/40');
+                        zoneLeft.classList.remove('bg-emerald-600/40');
+                    }
+
+                    dwellTime++;
+                    let progressPercent = (dwellTime / requiredDwellTime) * 100;
+                    dwellProgress.style.width = `${Math.min(progressPercent, 100)}%`;
+                    guideText.textContent = `⏳ ค้างตัวไว้เพื่อยืนยัน... (${Math.ceil((requiredDwellTime - dwellTime)/30)}s)`;
+
+                    if (dwellTime >= requiredDwellTime) {
+                        evaluateAnswer(chosenSide);
+                    }
+                }
+            }
+        }
+
+        function evaluateAnswer(chosenSide) {
+            gameState = "RESULT";
+            zoneLeft.classList.remove('bg-emerald-600/40');
+            zoneRight.classList.remove('bg-indigo-600/40');
+
+            const isCorrect = (chosenSide === currentItem.type);
+
+            if (isCorrect) {
+                combo++;
+                score += 150 + (combo * 15);
+                itemStatus.textContent = "✅ ถูกต้องยอดเยี่ยม! (+คะแนน)";
+                itemStatus.className = "text-sm md:text-base font-semibold text-emerald-600 bg-emerald-100 px-3 py-1 rounded-full";
+            } else {
+                combo = 0;
+                lives--;
+                itemStatus.textContent = "❌ ผิดหลักการทางวิทยาศาสตร์! ลองใหม่นะ";
+                itemStatus.className = "text-sm md:text-base font-semibold text-rose-600 bg-rose-100 px-3 py-1 rounded-full";
+            }
+            updateUI();
+
+            if (lives <= 0) {
+                setTimeout(() => endGame(false), 1500);
+                return;
+            }
+
+            setTimeout(() => {
+                itemCard.classList.add('scale-0');
+                setTimeout(() => {
+                    currentIndex++;
+                    nextItem();
+                }, 300);
+            }, 1500);
+        }
+
+        function endGame(isWin) {
+            gameActive = false;
+            camera.stop();
+            modalOverlay.classList.remove('hidden');
+            
+            let stars = isWin ? (lives === 3 ? "⭐ 🌟 ⭐" : (lives === 2 ? "⭐ 🌟" : "⭐")) : "❌";
+            modalOverlay.querySelector('h1').textContent = isWin ? "🎉 ยินดีด้วย! นักวิทยาศาตร์น้อย ป.5" : "😢 เกมจบแล้ว ทบทวนบทเรียนแล้วลองใหม่นะ";
+            modalOverlay.querySelector('p').innerHTML = `
+                คะแนนสะสมของคุณ: <b class="text-amber-500">${score}</b> คะแนน<br>
+                ${isWin ? `ได้รับดาวเกียรติยศ: ${stars}` : 'สู้ๆ ลองใหม่อีกรอบนะ!'}
+            `;
+            startBtn.textContent = "🔄 เล่นใหม่อีกครั้ง";
+        }
+    </script>
+</body>
+</html>
